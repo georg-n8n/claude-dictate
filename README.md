@@ -9,7 +9,7 @@ Claude's Quick Entry dictation only fills Claude's own input box. This helper tu
 **Hold-to-talk**
 1. Click into any text field.
 2. Hold **Right ⌘**. After about 0.3 s Claude's dictation opens.
-3. Speak, then release. About a second later the text is pasted.
+3. Speak, then release. The text is pasted as soon as Claude has finished it, usually within a second.
 
 A short tap of Right ⌘, or using it in a shortcut like ⌘C, does nothing extra.
 
@@ -43,22 +43,24 @@ Optional `~/.config/claude-dictate.json`, read on every press, so changes need n
   "capsMode": "state",
   "stopDelayMs": 150,
   "maxWaitMs": 8000,
-  "stableMs": 700,
-  "fallbackWaitMs": 800
+  "stableMs": 300,
+  "pollMs": 150
 }
 ```
 
 - `holdKeyCode`: the key to hold. 54 Right Command, 61 Right Option, 63 Fn.
 - `holdMs`: how long to hold before dictation starts.
 - `stopDelayMs`: how long it keeps listening after you release.
-- `fallbackWaitMs`: how long it waits for Claude to finish the transcript. Raise it (e.g. 1200) if your last words get cut off; lower it if it feels slow.
+- `stableMs`: Claude keeps polishing the transcript for a moment after you stop (punctuation, corrected words). The helper waits until the text has not changed for this long. Raise it (e.g. 600) if you sometimes get the rougher first version; lower it if it feels slow.
+- `pollMs`: how often it re-reads the text while waiting.
+- `maxWaitMs`: upper limit for that wait.
 - `capsMode`: `state` switches the real Caps Lock state (default). `single` / `double` send simulated key events instead.
 
 ## How it works
 
 - Runs in the background as a LaunchAgent and listens for the hold key.
 - On hold: notes whether the focused element in the front app is a text field, then switches Caps Lock on, which starts Claude's Quick Entry dictation.
-- On release: switches Caps Lock off (stops dictation), waits for the transcript, then sends ⌘A ⌘C in Quick Entry, checks the clipboard changed, and presses Escape until Quick Entry closes (usually twice). It then pastes into the original app, or leaves the text on the clipboard.
+- On release: switches Caps Lock off (stops dictation), copies the Quick Entry text (⌘A ⌘C) every `pollMs` until it stops changing, then presses Escape until Quick Entry closes (usually twice). It then pastes into the original app, or leaves the text on the clipboard.
 - Only sends keys to Quick Entry when it is the focused window (accessibility subrole `AXSystemDialog`), so it never sends Escape to Claude's main window.
 - Logs every step to `~/Library/Logs/claude-dictate.log`.
 

@@ -1,8 +1,8 @@
 // claude-dictate: use Claude's Quick Entry dictation in any app.
 //
 // Hold-to-talk: hold Right Command, speak, release. The helper starts and stops
-// Claude's dictation for you (by sending the Caps Lock shortcut), waits for the
-// transcript, closes Quick Entry without sending, and pastes into the text field
+// Claude's dictation for you (by sending the Caps Lock shortcut), waits until the
+// transcript stops changing, closes Quick Entry without sending, and pastes into the text field
 // you were in. If no text field was focused, the text is only copied (Pop sound).
 //
 // Manual: after dictating into Quick Entry yourself, press Ctrl+Option+V.
@@ -27,8 +27,8 @@ struct Config {
     var capsMode = "state"      // "state": switch the real Caps Lock state; "single"/"double": send fake key events
     var stopDelayMs = 150       // keep listening briefly after release so the last word isn't cut
     var maxWaitMs = 8000        // max wait for the transcript after stopping
-    var stableMs = 700          // transcript must stop changing for this long
-    var fallbackWaitMs = 800    // fixed wait if the transcript can't be read (raise it if last words get cut)
+    var stableMs = 300          // transcript must stop changing for this long (raise it if you get the rough version)
+    var pollMs = 150            // how often the Quick Entry text is copied while waiting
 }
 
 func loadConfig() -> Config {
@@ -41,7 +41,7 @@ func loadConfig() -> Config {
     if let v = j["stopDelayMs"] as? Int { c.stopDelayMs = v }
     if let v = j["maxWaitMs"] as? Int { c.maxWaitMs = v }
     if let v = j["stableMs"] as? Int { c.stableMs = v }
-    if let v = j["fallbackWaitMs"] as? Int { c.fallbackWaitMs = v }
+    if let v = j["pollMs"] as? Int { c.pollMs = v }
     return c
 }
 
@@ -141,20 +141,33 @@ func isEditable(_ el: AXUIElement) -> (Bool, String) {
     return (false, role)
 }
 
-/// Copies the Quick Entry text and closes Quick Entry without sending.
-func grabQuickEntry() -> String? {
-    guard quickEntry() != nil else { log("skip: Quick Entry not focused"); return nil }
+/// Copies the Quick Entry text (Cmd+A, Cmd+C). nil if Quick Entry isn't focused or nothing was copied
+/// within timeoutMs (an empty box copies nothing).
+func copyQuickEntry(timeoutMs: Int = 500) -> String? {
+    guard quickEntry() != nil else { return nil }
     let pb = NSPasteboard.general
     let before = pb.changeCount
     key(kVK_ANSI_A, .maskCommand)
     key(kVK_ANSI_C, .maskCommand)
-    var copied = false
-    for _ in 0..<25 { if pb.changeCount != before { copied = true; break }; ms(20) }
-    let text = copied ? pb.string(forType: .string) : nil
-    // Close without sending. One Escape isn't always enough, so repeat while Quick Entry still has focus.
+    for _ in 0..<max(timeoutMs / 20, 1) {
+        if pb.changeCount != before { return pb.string(forType: .string) }
+        ms(20)
+    }
+    return nil
+}
+
+/// Closes Quick Entry without sending. One Escape isn't always enough, so repeat while it still has focus.
+func closeQuickEntry() {
     var escapes = 0
     while escapes < 4, quickEntry() != nil { key(kVK_Escape); escapes += 1; ms(250) }
     log("closed Quick Entry with \(escapes) Escape(s), still open: \(quickEntry() != nil)")
+}
+
+/// Copies the Quick Entry text and closes Quick Entry without sending.
+func grabQuickEntry() -> String? {
+    guard quickEntry() != nil else { log("skip: Quick Entry not focused"); return nil }
+    let text = copyQuickEntry()
+    closeQuickEntry()
     return (text?.isEmpty == false) ? text : nil
 }
 
@@ -214,30 +227,36 @@ func finishDictation() {
         return
     }
 
-    // Wait until the transcript has arrived and stopped changing.
-    var last: String?, lastChange = Date(), sawQuickEntry = false
     let started = Date()
-    let deadline = started.addingTimeInterval(Double(cfg.maxWaitMs) / 1000)
-    while Date() < deadline {
-        if let app = quickEntry() {
-            sawQuickEntry = true
-            enableAX(app)
-            guard let el = focusedElement(app), let text = attr(el, kAXValueAttribute) as? String else {
-                log("transcript not readable, waiting \(cfg.fallbackWaitMs) ms")
-                ms(cfg.fallbackWaitMs)
-                break
-            }
-            if text != last { last = text; lastChange = Date() }
-            else if !text.isEmpty, Date().timeIntervalSince(lastChange) * 1000 >= Double(cfg.stableMs) { break }
-        } else if !sawQuickEntry, Date().timeIntervalSince(started) > 1.5 {
+    func elapsed() -> Int { Int(Date().timeIntervalSince(started) * 1000) }
+    while quickEntry() == nil {
+        if elapsed() > 1500 {
             log("fail: Quick Entry never opened (is the Caps Lock shortcut reaching Claude?)")
             NSSound.beep()
             return
         }
-        ms(100)
+        ms(50)
     }
 
-    guard let text = grabQuickEntry() else { log("fail: no text"); NSSound.beep(); return }
+    // Claude keeps finalising the transcript after dictation stops, so copy the
+    // text repeatedly and take it once it has stopped changing.
+    var last: String?, lastChange = Date()
+    while quickEntry() != nil {
+        let text = copyQuickEntry(timeoutMs: 100)
+        if text != last {
+            log("text at +\(elapsed()) ms: \(text?.count ?? 0) chars")
+            last = text
+            lastChange = Date()
+        } else if text?.isEmpty == false, Date().timeIntervalSince(lastChange) * 1000 >= Double(cfg.stableMs) {
+            log("stable at +\(elapsed()) ms")
+            break
+        }
+        if elapsed() > cfg.maxWaitMs { log("max wait reached, taking current text"); break }
+        ms(cfg.pollMs)
+    }
+    closeQuickEntry()
+
+    guard let text = last, !text.isEmpty else { log("fail: no text"); NSSound.beep(); return }
     if targetEditable {
         pasteInto(target)
         log("pasted \(text.count) chars into \(target?.bundleIdentifier ?? "?")")
