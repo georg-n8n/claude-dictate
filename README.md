@@ -2,18 +2,25 @@
 
 Use the Claude desktop app's dictation in any app on macOS.
 
-Claude's Quick Entry dictation only fills Claude's own input box. This small helper adds one hotkey: after you dictate, press **Control + Option + V** and it copies the text, closes Quick Entry without sending it, and pastes it into the app you were typing in (Slack, email, anything). The text also stays on your clipboard.
+Claude's Quick Entry dictation only fills Claude's own input box. This helper turns it into system-wide hold-to-talk: **hold Right Command, speak, release**, and the text is pasted into the text field you're in (Slack, email, anything). If no text field is focused, the text is copied to the clipboard instead (you hear a Pop).
 
 ## How to use
 
-1. In any app, start Claude's Quick Entry dictation with your voice shortcut (Claude → Settings → Desktop app) and speak.
-2. When the text is in the Quick Entry box, press **⌃⌥V**.
+**Hold-to-talk**
+1. Click into any text field.
+2. Hold **Right ⌘**. After about 0.3 s Claude's dictation opens.
+3. Speak, then release. About a second later the text is pasted.
 
-Pressing ⌃⌥V anywhere else just beeps and does nothing.
+A short tap of Right ⌘, or using it in a shortcut like ⌘C, does nothing extra.
+
+**Manual**: if you dictated into Quick Entry yourself, press **⌃⌥V** (Control + Option + V) to copy the text, close Quick Entry and paste it into the app you came from.
+
+## Requirements
+
+- macOS with the Claude desktop app and the Xcode Command Line Tools (`xcode-select --install`).
+- In Claude → Settings → Desktop app, set the Quick Entry dictation shortcut to **Caps Lock**. The helper starts and stops dictation by switching Caps Lock on and off (your Caps Lock light flickers; that's expected).
 
 ## Install
-
-Needs macOS with the Claude desktop app and the Xcode Command Line Tools (`xcode-select --install`).
 
 ```bash
 git clone https://github.com/georg-n8n/claude-dictate.git
@@ -21,26 +28,45 @@ cd claude-dictate
 ./install.sh
 ```
 
-Then give it Accessibility permission (it needs it to read the focused window and send keystrokes): System Settings → Privacy & Security → Accessibility → **+** → add `claude-dictate` from the cloned folder and switch it on. Restart it once:
-
-```bash
-launchctl kickstart -k gui/$(id -u)/local.claude-dictate
-```
+Then give it Accessibility permission (it needs it to see key presses, read the focused window and send keystrokes): System Settings → Privacy & Security → Accessibility → **+** → add `claude-dictate` from the cloned folder and switch it on. The helper notices the permission and restarts itself within a few seconds.
 
 To remove it: `./uninstall.sh`.
 
+## Settings
+
+Optional `~/.config/claude-dictate.json`, read on every press, so changes need no rebuild:
+
+```json
+{
+  "holdKeyCode": 54,
+  "holdMs": 300,
+  "capsMode": "state",
+  "stopDelayMs": 150,
+  "maxWaitMs": 8000,
+  "stableMs": 700,
+  "fallbackWaitMs": 800
+}
+```
+
+- `holdKeyCode`: the key to hold. 54 Right Command, 61 Right Option, 63 Fn.
+- `holdMs`: how long to hold before dictation starts.
+- `stopDelayMs`: how long it keeps listening after you release.
+- `fallbackWaitMs`: how long it waits for Claude to finish the transcript. Raise it (e.g. 1200) if your last words get cut off; lower it if it feels slow.
+- `capsMode`: `state` switches the real Caps Lock state (default). `single` / `double` send simulated key events instead.
+
 ## How it works
 
-- Registers a global hotkey (⌃⌥V) and runs in the background as a LaunchAgent.
-- Only acts when the focused window belongs to Claude and is the Quick Entry overlay (accessibility subrole `AXSystemDialog`), so it never sends Escape to Claude's main window.
-- Sends ⌘A ⌘C, checks the clipboard actually changed, sends Escape, re-activates the app you came from and sends ⌘V.
-- Logs each press to `~/Library/Logs/claude-dictate.log`.
+- Runs in the background as a LaunchAgent and listens for the hold key.
+- On hold: notes whether the focused element in the front app is a text field, then switches Caps Lock on, which starts Claude's Quick Entry dictation.
+- On release: switches Caps Lock off (stops dictation), waits for the transcript, then sends ⌘A ⌘C in Quick Entry, checks the clipboard changed, and presses Escape until Quick Entry closes (usually twice). It then pastes into the original app, or leaves the text on the clipboard.
+- Only sends keys to Quick Entry when it is the focused window (accessibility subrole `AXSystemDialog`), so it never sends Escape to Claude's main window.
+- Logs every step to `~/Library/Logs/claude-dictate.log`.
 
 ## Caveats
 
-- Unofficial and not affiliated with Anthropic. It depends on how the Claude app's Quick Entry window looks to macOS, so an app update can break it. The log shows what it saw.
-- Every rebuild changes the binary's signature and macOS silently drops the Accessibility permission. Switching the toggle off and on does not fix it: remove the entry with **−**, add it again with **+**, then restart the helper.
-- To change the hotkey, edit `RegisterEventHotKey` at the bottom of `main.swift` and run `./install.sh` again.
+- Unofficial and not affiliated with Anthropic. It uses only the Claude app's normal interface, but depends on how Quick Entry looks to macOS, so an app update can break it. The log shows what it saw.
+- Every rebuild changes the binary's signature and macOS silently drops the Accessibility permission. Switching the toggle off and on does not fix it: remove the entry with **−** and add it again with **+**.
+- Detecting "is a text field focused" can be patchy in some apps; when unsure it copies instead of pasting.
 
 ## License
 

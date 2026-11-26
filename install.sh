@@ -25,4 +25,4 @@ launchctl bootstrap "gui/$(id -u)" "$PLIST"
 
 echo "Installed. Now allow it in System Settings > Privacy & Security > Accessibility:"
 echo "  remove any old claude-dictate entry, click +, add $DIR/claude-dictate, switch it on."
-echo "Then run: launchctl kickstart -k gui/$(id -u)/$LABEL"
+echo "It restarts itself within a few seconds once permission is granted."
