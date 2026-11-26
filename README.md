@@ -2,6 +2,10 @@
 
 Use the Claude desktop app's dictation in any app on macOS.
 
+![Hold right Command, speak, release: the text is pasted into the field you were typing in](docs/demo.gif)
+
+<sub>Illustration of the flow, not a screen recording.</sub>
+
 Claude's Quick Entry dictation only fills Claude's own input box. This helper turns it into system-wide hold-to-talk: **hold Right Command, speak, release**, and the text is pasted into the text field you're in (Slack, email, anything). If no text field is focused, the text is copied to the clipboard instead (you hear a Pop).
 
 ## How to use
